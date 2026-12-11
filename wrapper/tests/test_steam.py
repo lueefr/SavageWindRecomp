@@ -1,6 +1,7 @@
 """Synthetic Steam shortcut tests; no Steam client or game download is required."""
 import os
 from pathlib import Path
+import shutil
 import shlex
 import tempfile
 import unittest
@@ -119,7 +120,7 @@ class AddGameToSteamTests(unittest.TestCase):
         self.assertEqual(len(saved), 2)
         game_entry = saved["1"]
         self.assertEqual(game_entry["AppName"], "Savage Wind")
-        self.assertEqual(game_entry["Exe"], f'"{os.path.realpath("/usr/bin/env")}"')
+        self.assertEqual(game_entry["Exe"], f'"{shutil.which("env")}"')
         options = shlex.split(game_entry["LaunchOptions"])
         self.assertIn("--play", options)
         self.assertIn(str(self.runtime), options)
@@ -139,6 +140,21 @@ class AddGameToSteamTests(unittest.TestCase):
         self.assertTrue(second.already_added)
         self.assertEqual(backups_after, backups_before)
         self.assertEqual(len(saved), 1)
+
+    def test_normalizes_steam_field_casing_on_update(self):
+        self.add_shortcut()
+        path = self.target.shortcuts
+        document = steam.parse_shortcuts(path.read_bytes())
+        entry = document["shortcuts"]["0"]
+        entry["appname"] = entry.pop("AppName")
+        entry["exe"] = entry.pop("Exe")
+        path.write_bytes(steam.serialize_shortcuts(document))
+        result = self.add_shortcut()
+        saved = steam.parse_shortcuts(path.read_bytes())["shortcuts"]["0"]
+        self.assertTrue(result.already_added)
+        self.assertEqual(saved["AppName"], "Savage Wind")
+        self.assertNotIn("appname", saved)
+        self.assertNotIn("exe", saved)
 
     def test_open_steam_prevents_any_shortcut_write(self):
         with mock.patch.object(steam, "steam_running", return_value=True):
