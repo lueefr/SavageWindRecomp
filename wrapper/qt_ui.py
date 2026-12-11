@@ -521,7 +521,8 @@ class Window(QWidget):
                 return
             self.start(folder)
             return
-        paths = {key: field.text().strip() for key, field in self.packages.items()}
+        paths = {key: field.text().strip() for key, field in self.packages.items()
+                  if key not in ("dlc1", "dlc2") or field.text().strip()}
         if (not paths["base"] or not Path(paths["base"]).is_file()
                 or not paths["keys"] or not Path(paths["keys"]).is_file()
                 or (paths["update"] and not Path(paths["update"]).is_file())
