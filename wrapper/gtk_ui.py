@@ -90,12 +90,14 @@ class Window(Gtk.Window):
 
         packages_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         help_text = Gtk.Label()
-        self.label(help_text, "Base NSP/XCI, optional Update NSP/XCI and prod.keys from your own copy.")
+        self.label(help_text, "Base NSP/XCI, optional Update and DLC 1/2 packages, plus prod.keys from your own copy.")
         help_text.set_halign(Gtk.Align.START)
         help_text.set_line_wrap(True)
         packages_page.pack_start(help_text, False, False, 0)
         self.packages = {}
-        for name, title in (("base", "Base game"), ("update", "Update (optional)"), ("keys", "Keys")):
+        for name, title in (("base", "Base game"), ("update", "Update (optional)"),
+                            ("dlc1", "DLC 1 (optional)"), ("dlc2", "DLC 2 (optional)"),
+                            ("keys", "Keys")):
             label = Gtk.Label()
             self.label(label, title)
             label.set_halign(Gtk.Align.START)
@@ -527,8 +529,10 @@ class Window(Gtk.Window):
             source = {name: entry.get_text().strip() for name, entry in self.packages.items()}
             if (not source["base"] or not Path(source["base"]).is_file()
                     or not source["keys"] or not Path(source["keys"]).is_file()
-                    or (source["update"] and not Path(source["update"]).is_file())):
-                self.alert(tr("Select a valid Base package and prod.keys. Update is optional when the XCI contains the required version.", self.language))
+                    or (source["update"] and not Path(source["update"]).is_file())
+                    or any(source[name] and not Path(source[name]).is_file()
+                           for name in ("dlc1", "dlc2"))):
+                self.alert(tr("Select a valid Base and prod.keys. Update and DLC packages are optional.", self.language))
                 return
         self.start(source)
 
