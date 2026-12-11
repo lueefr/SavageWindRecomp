@@ -185,6 +185,10 @@ class Window(QWidget):
         self.label(self.play_button, "Play existing game")
         self.play_button.clicked.connect(self.play_existing)
         mode_actions.addWidget(self.play_button)
+        self.steam_button = QPushButton()
+        self.label(self.steam_button, "Add game to Steam")
+        self.steam_button.clicked.connect(self.add_to_steam)
+        mode_actions.addWidget(self.steam_button)
         self.build_button = QPushButton()
         self.label(self.build_button, "Build AppImage")
         self.build_button.clicked.connect(self.build_image)
@@ -379,6 +383,8 @@ class Window(QWidget):
         self.install.setVisible(not existing or not runtime)
         self.play_button.setVisible(existing and bool(runtime))
         self.play_button.setEnabled(existing and bool(runtime) and compiled_code(self.root))
+        self.steam_button.setVisible(existing and bool(runtime))
+        self.steam_button.setEnabled(existing and bool(runtime) and compiled_code(self.root) and not self.running)
         self.native_button.setVisible(existing and bool(runtime))
         self.build_button.setVisible(bool(runtime))
         self.mod_button.setEnabled(valid_game(self.root / "root") and not self.running)
@@ -565,6 +571,38 @@ class Window(QWidget):
     def play_existing(self):
         if valid_game(self.root / "root"):
             self.start("__reuse__", mode="play", prs=None)
+
+    def add_to_steam(self):
+        if self.running:
+            return
+        from .steam import SteamError, add_game_to_steam, steam_targets
+        try:
+            targets = steam_targets()
+            if not targets:
+                raise SteamError(
+                    "Steam was not found. Open Steam, sign in, and try again.")
+            target = targets[0]
+            if len(targets) > 1:
+                labels = [item.label for item in targets]
+                selected, accepted = QInputDialog.getItem(
+                    self, tr("Steam", self.language),
+                    tr("Select Steam account:", self.language), labels, 0, False)
+                if not accepted:
+                    return
+                target = targets[labels.index(selected)]
+            result = add_game_to_steam(self.root, target)
+        except (InstallError, OSError, ValueError) as error:
+            QMessageBox.warning(self, tr("Steam", self.language), str(error))
+            return
+        message = tr(
+            "Savage Wind was already registered in Steam." if result.already_added
+            else "Savage Wind was added to Steam.", self.language)
+        message += "\n\n" + tr(
+            "The shortcut starts the game directly in play mode, without opening the Savage Wind setup window.",
+            self.language)
+        message += "\n\n" + tr(
+            "Start Steam again to see the new library entry.", self.language)
+        QMessageBox.information(self, tr("Steam", self.language), message)
 
     def append_log(self, message, live=False):
         # Replace only the active progress block; completed steps remain in history.
