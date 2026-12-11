@@ -1014,6 +1014,11 @@ def _import_log_line(logfile, message):
     logfile.flush()
 
 
+def _import_log_traceback(logfile):
+    for line in traceback.format_exc().rstrip().splitlines():
+        _import_log_line(logfile, line)
+
+
 def _wrapper_version():
     direct = os.environ.get("SAVAGEWIND_WRAPPER_VERSION")
     if direct:
@@ -1102,7 +1107,7 @@ def import_packages(root, paths, emit, cancel):
                                         start_new_session=True, bufsize=0)
             except BaseException:
                 _import_log_line(logfile, "ERROR: failed to start the importer subprocess.")
-                traceback.print_exc(file=logfile)
+                _import_log_traceback(logfile)
                 raise
 
             lines = bytearray()
