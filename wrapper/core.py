@@ -1071,7 +1071,7 @@ def import_packages(root, paths, emit, cancel):
             update_value = str(paths.get("update") or "").strip()
             keys_value = str(paths.get("keys") or "").strip()
             dlc_values = paths.get(
-                "dlc", (paths.get("dlc1", ""), paths.get("dlc2", "")))
+                "dlc", (paths.get("dlc1", ""), paths.get("dlc2", ""))) or ()
             if isinstance(dlc_values, (str, Path)):
                 dlc_values = (dlc_values,)
             dlc_values = [str(value).strip() for value in dlc_values if str(value).strip()]
