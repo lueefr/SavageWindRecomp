@@ -531,7 +531,7 @@ class Window(Gtk.Window):
             if (not source["base"] or not Path(source["base"]).is_file()
                     or not source["keys"] or not Path(source["keys"]).is_file()
                     or (source["update"] and not Path(source["update"]).is_file())
-                    or any(source[name] and not Path(source[name]).is_file()
+                    or any(source.get(name) and not Path(source[name]).is_file()
                            for name in ("dlc1", "dlc2"))):
                 self.alert(tr("Select a valid Base and prod.keys. Update and DLC packages are optional.", self.language))
                 return
