@@ -188,6 +188,7 @@ def main():
     parser.add_argument('game', type=Path, help='base game 1.0.0 (.xci or .nsp)')
     parser.add_argument('--keys', required=True, type=Path)
     parser.add_argument('--update', action='store_true', help='extract update code; caller must verify supported version hashes')
+    parser.add_argument('--program-nca-id', help='select the Program NCA named by an authenticated CNMT ContentId')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
     require(not args.output.exists(), 'Output already exists; choose a new directory')
@@ -196,7 +197,21 @@ def main():
         kind, entries = container_entries(f, args.game.stat().st_size)
         tickets = common_tickets(f, entries)
         records = nca_inventory(f, entries, keys)
-        record, hdr = program_nca(records, update=args.update)
+        if args.program_nca_id:
+            selected_id = args.program_nca_id.lower()
+            selected = [(record, header) for record, header in records
+                        if record["name"].lower().endswith(".nca")
+                        and record["name"][:-4].lower() == selected_id]
+            require(len(selected) == 1,
+                    f"CNMT Program ContentId {args.program_nca_id} did not resolve to exactly one NCA")
+            record, hdr = selected[0]
+            require(record["content_type"] == 0,
+                    "The selected CNMT content is not a Program NCA")
+            if args.update:
+                require(any(hdr[0x400 + i * 512 + 4] == 4 for i in range(4)),
+                        "The selected Patch Program NCA has no BKTR section")
+        else:
+            record, hdr = program_nca(records, update=args.update)
         ctr_key = nca_ctr_key(hdr, keys, tickets)
         for i in range(4):
             start, end = struct.unpack_from('<II', hdr, 0x240 + 16 * i)
