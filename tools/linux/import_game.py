@@ -37,6 +37,7 @@ DLC_IDS = {
 REQUIRED_PATCH_VERSION = 1_114_112
 UNSIGNED = re.compile(r"\\s*(?:Fixed-Key Signature|NPDM Signature) \\(FAIL\\)")
 FAILURE = re.compile(r"\\(FAIL\\)|\\(INVALID\\)|Failed to|Error:")
+KEY_VALUE = re.compile(r"(?i)(\\b(?:key|titlekey|title key)\\s*[=(]\\s*)[0-9a-f]{32,}")
 
 
 def progress(message):
@@ -307,6 +308,7 @@ def run_hactool(command, environment, label):
         assert process.stdout is not None
         for raw in process.stdout:
             line = raw.rstrip("\r\n")
+            line = KEY_VALUE.sub(r"\1<redacted>", line)
             output.append(line)
             progress(f"[{label}] {line}")
         code = process.wait()
