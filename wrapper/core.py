@@ -1060,10 +1060,18 @@ def import_packages(root, paths, emit, cancel):
     base = Path(base_value).expanduser().resolve()
     update = Path(update_value).expanduser().resolve() if update_value else None
     keys = Path(keys_value).expanduser().resolve()
-    if not base.is_file() or not keys.is_file() or (update is not None and not update.is_file()):
-        raise InstallError("Base, Update (quando informado) e prod.keys devem ser arquivos legíveis.")
-    if update is not None and base == update:
-        raise InstallError("Base game and Update must be different files.")
+    dlc_values = paths.get("dlc", ())
+    if isinstance(dlc_values, (str, Path)):
+        dlc_values = (dlc_values,)
+    dlc_paths = [Path(value).expanduser().resolve()
+                 for value in dlc_values if str(value).strip()]
+    if (not base.is_file() or not keys.is_file()
+            or (update is not None and not update.is_file())
+            or any(not path.is_file() for path in dlc_paths)):
+        raise InstallError("Base, Update (quando informado), DLCs e prod.keys devem ser arquivos legíveis.")
+    all_inputs = [base, *([update] if update is not None else []), *dlc_paths]
+    if len(set(all_inputs)) != len(all_inputs):
+        raise InstallError("Base, Update e DLCs devem apontar para arquivos distintos.")
     if game_files(root).exists() or game_files(root).is_symlink():
         raise InstallError("A pasta root/ já existe. Não será sobrescrita.")
     bindir = os.environ.get("SAVAGEWIND_WRAPPER_BINDIR")
@@ -1078,6 +1086,8 @@ def import_packages(root, paths, emit, cancel):
     command = [str(importer), "--base", str(base)]
     if update is not None:
         command.extend(["--update", str(update)])
+    for dlc_path in dlc_paths:
+        command.extend(["--dlc", str(dlc_path)])
     command.extend(["--keys", str(keys), "--hactool", str(hactool),
                     "--dest", str(staged)])
     log_path = root / ".sw-wrapper/import.log"
@@ -1092,6 +1102,8 @@ def import_packages(root, paths, emit, cancel):
             _import_log_line(logfile, f"Python: {sys.version.split()[0]}")
             _import_log_line(logfile, _import_file_info("Base package", base))
             _import_log_line(logfile, _import_file_info("Update package", update))
+            for index, dlc_path in enumerate(dlc_paths, 1):
+                _import_log_line(logfile, _import_file_info(f"DLC package {index}", dlc_path))
             _import_log_line(logfile, _import_file_info("prod.keys", keys))
             _import_log_line(logfile, "prod.keys contents are never read into the log or printed.")
             _import_log_line(logfile, f"Importer: {importer}")
