@@ -97,13 +97,15 @@ class Window(QWidget):
         packages_page = QWidget()
         packages_fields = QVBoxLayout(packages_page)
         help_label = QLabel()
-        self.label(help_label, "Base NSP/XCI, update NSP and prod.keys from your own copy.")
+        self.label(help_label, "Base NSP/XCI, optional Update and DLC 1/2 packages, plus prod.keys from your own copy.")
         help_label.setWordWrap(True)
         packages_fields.addWidget(help_label)
         self.packages = {}
         for name, title, pattern in (
                 ("base", "Base game", "Switch packages (*.nsp *.xci);;All files (*)"),
-                ("update", "Update", "NSP packages (*.nsp);;All files (*)"),
+                ("update", "Update (optional)", "Switch packages (*.nsp *.xci);;All files (*)"),
+                ("dlc1", "DLC 1 (optional)", "Switch packages (*.nsp *.xci);;All files (*)"),
+                ("dlc2", "DLC 2 (optional)", "Switch packages (*.nsp *.xci);;All files (*)"),
                 ("keys", "Keys", "prod.keys (*.keys);;All files (*)")):
             title_label = QLabel()
             self.label(title_label, title)
@@ -519,10 +521,15 @@ class Window(QWidget):
                 return
             self.start(folder)
             return
-        paths = {key: field.text().strip() for key, field in self.packages.items()}
-        if any(not value or not Path(value).is_file() for value in paths.values()):
+        paths = {key: field.text().strip() for key, field in self.packages.items()
+                  if key not in ("dlc1", "dlc2") or field.text().strip()}
+        if (not paths["base"] or not Path(paths["base"]).is_file()
+                or not paths["keys"] or not Path(paths["keys"]).is_file()
+                or (paths["update"] and not Path(paths["update"]).is_file())
+                or any(paths.get(name) and not Path(paths[name]).is_file()
+                       for name in ("dlc1", "dlc2"))):
             QMessageBox.warning(self, tr("Invalid game files", self.language),
-                                tr("Please select valid base, update and prod.keys files.", self.language))
+                                tr("Select a valid Base and prod.keys. Update and DLC packages are optional.", self.language))
             return
         self.start(paths)
 

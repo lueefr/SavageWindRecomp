@@ -8,6 +8,10 @@ import os
 from pathlib import Path
 import platform
 import selectors
+import shlex
+import sys
+import traceback
+from datetime import datetime
 import shutil
 import ssl
 import signal
@@ -436,18 +440,23 @@ def check_cancel(cancel):
 
 def collect_files(source, cancel):
     files = []
-    for folder in ("exefs", "romfs"):
+    for folder in ("exefs", "romfs", "aoc1", "aoc2"):
         base = source / folder
+        if not base.exists() and folder in ("aoc1", "aoc2"):
+            continue
+        if base.is_symlink() or not base.is_dir():
+            raise InstallError(f"A pasta {folder}/ está ausente, inválida ou é um link simbólico.")
         for current, subdirs, names in os.walk(base, followlinks=False):
             check_cancel(cancel)
-            subdirs[:] = [x for x in subdirs if not (Path(current) / x).is_symlink()]
+            if any((Path(current) / name).is_symlink() for name in subdirs):
+                raise InstallError(f"A pasta {folder}/ contém um diretório simbólico.")
+            subdirs[:] = sorted(subdirs)
             for name in names:
                 path = Path(current) / name
                 if path.is_symlink() or not path.is_file():
                     raise InstallError("A pasta do jogo contém links simbólicos ou arquivos inválidos.")
                 files.append((path, path.relative_to(source), path.stat().st_size))
     return files
-
 
 def copy_game(root, source, emit, cancel):
     source = Path(source).expanduser().resolve()
@@ -999,37 +1008,182 @@ def import_detail(title, done, total, count, total_count, unit, started):
             f"ETA: {eta}")
 
 
+def _import_log_line(logfile, message):
+    timestamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
+    logfile.write(f"{timestamp} {message}\n")
+    logfile.flush()
+
+
+def _import_log_traceback(logfile):
+    for line in traceback.format_exc().rstrip().splitlines():
+        _import_log_line(logfile, line)
+
+
+def _wrapper_version():
+    direct = os.environ.get("SAVAGEWIND_WRAPPER_VERSION")
+    if direct:
+        return direct
+    metadata = os.environ.get("SAVAGEWIND_LAUNCHER_METADATA")
+    if metadata:
+        try:
+            with open(metadata, encoding="utf-8") as source:
+                data = json.load(source)
+            return str(data.get("tag") or data.get("commit") or "development")
+        except (OSError, ValueError, TypeError):
+            pass
+    return "development"
+
+
+def _import_file_info(label, value):
+    if value is None:
+        return f"{label}: not selected"
+    path = Path(value).expanduser()
+    try:
+        exists = path.is_file()
+        readable = exists and os.access(path, os.R_OK)
+        size = path.stat().st_size if exists else "unknown"
+        permissions = oct(path.stat().st_mode & 0o777) if exists else "unknown"
+    except OSError:
+        exists, readable, size, permissions = False, False, "unknown", "unknown"
+    return (f"{label}: path={path.resolve(strict=False)}; exists={exists}; "
+            f"readable={readable}; size={size} bytes; mode={permissions}")
+
+
 def import_packages(root, paths, emit, cancel):
     # The isolated importer runs as a process group: Cancel kills hactool as well.
     root = Path(root).resolve()
-    base, update, keys = (Path(paths[key]).expanduser().resolve()
-                          for key in ("base", "update", "keys"))
-    if base == update or not all(p.is_file() for p in (base, update, keys)):
-        raise InstallError("Selecione os arquivos base NSP/XCI, atualização NSP e prod.keys válidos.")
-    if game_files(root).exists() or game_files(root).is_symlink():
-        raise InstallError("A pasta root/ já existe. Não será sobrescrita.")
-    bindir = os.environ.get("SAVAGEWIND_WRAPPER_BINDIR")
-    if not bindir:
-        raise InstallError("Os utilitários de importação não estão disponíveis nesta execução.")
-    binroot = Path(bindir)
-    importer, hactool = binroot / "swextract", binroot / "hactool"
-    if not importer.is_file() or not hactool.is_file():
-        raise InstallError("Este AppImage não contém os utilitários NSP/XCI verificados.")
-    temp = Path(tempfile.mkdtemp(prefix=".import-", dir=root / ".sw-wrapper"))
-    staged = temp / "game"
-    command = [str(importer), "--base", str(base), "--update", str(update),
-               "--keys", str(keys), "--hactool", str(hactool), "--dest", str(staged)]
-    log_path = root / ".sw-wrapper/import.log"
-    emit("stage", "Validando os pacotes NSP/XCI e as chaves selecionadas...", None)
+    log_dir = root / ".sw-wrapper"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "import.log"
+    temp = None
+    emit("stage", "Validando pacotes NSP/XCI e prod.keys...", None)
     try:
-        with log_path.open("w", encoding="utf-8") as logfile:
-            proc = subprocess.Popen(command, cwd=root, env=portable_env(root),
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                    start_new_session=True, bufsize=0)
+        with log_path.open("w", encoding="utf-8", buffering=1) as logfile:
+            _import_log_line(logfile, "=== Savage Wind import session ===")
+            _import_log_line(logfile, f"Started: {datetime.now().astimezone().isoformat(timespec='seconds')}")
+            _import_log_line(logfile, f"Wrapper version: {_wrapper_version()}")
+            _import_log_line(logfile, f"Platform: {platform.system()} {platform.release()} "
+                                      f"/ {platform.machine()}")
+            _import_log_line(logfile, f"Python: {sys.version.split()[0]}")
+            _import_log_line(logfile, "Subprocess stdout/stderr are merged and streamed without truncation.")
+
+            base_value = str(paths.get("base") or "").strip()
+            update_value = str(paths.get("update") or "").strip()
+            keys_value = str(paths.get("keys") or "").strip()
+            dlc_values = paths.get(
+                "dlc", (paths.get("dlc1", ""), paths.get("dlc2", ""))) or ()
+            if isinstance(dlc_values, (str, Path)):
+                dlc_values = (dlc_values,)
+            dlc_values = [str(value).strip() for value in dlc_values if str(value).strip()]
+
+            _import_log_line(logfile, _import_file_info("Base package", base_value or None))
+            _import_log_line(logfile, _import_file_info("Update package", update_value or None))
+            for index, value in enumerate(dlc_values, 1):
+                _import_log_line(logfile, _import_file_info(f"DLC package {index}", value))
+            _import_log_line(logfile, _import_file_info("prod.keys", keys_value or None))
+            _import_log_line(logfile, "prod.keys contents are never read into the log or printed.")
+
+            if not base_value or not keys_value:
+                raise InstallError("Selecione o pacote Base e o arquivo prod.keys.")
+            base = Path(base_value).expanduser().resolve()
+            update = Path(update_value).expanduser().resolve() if update_value else None
+            keys = Path(keys_value).expanduser().resolve()
+            dlc_paths = [Path(value).expanduser().resolve() for value in dlc_values]
+            if (not base.is_file() or not os.access(base, os.R_OK)
+                    or not keys.is_file() or not os.access(keys, os.R_OK)
+                    or (update is not None and
+                        (not update.is_file() or not os.access(update, os.R_OK)))
+                    or any(not path.is_file() or not os.access(path, os.R_OK)
+                           for path in dlc_paths)):
+                raise InstallError(
+                    "Base, Update (quando informado), DLCs e prod.keys devem ser arquivos legíveis.")
+            all_inputs = [base, *([update] if update is not None else []), *dlc_paths]
+            if len(set(all_inputs)) != len(all_inputs):
+                raise InstallError("Base, Update e DLCs devem apontar para arquivos distintos.")
+            if game_files(root).exists() or game_files(root).is_symlink():
+                raise InstallError("A pasta root/ já existe. Não será sobrescrita.")
+
+            bindir = os.environ.get("SAVAGEWIND_WRAPPER_BINDIR")
+            if not bindir:
+                raise InstallError("Os utilitários de importação não estão disponíveis nesta execução.")
+            binroot = Path(bindir)
+            importer, hactool = binroot / "swextract", binroot / "hactool"
+            if not importer.is_file() or not hactool.is_file():
+                raise InstallError("Este AppImage não contém os utilitários NSP/XCI verificados.")
+
+            temp = Path(tempfile.mkdtemp(prefix=".import-", dir=log_dir))
+            staged = temp / "game"
+            command = [str(importer), "--base", str(base)]
+            if update is not None:
+                command.extend(["--update", str(update)])
+            for dlc_path in dlc_paths:
+                command.extend(["--dlc", str(dlc_path)])
+            command.extend(["--keys", str(keys), "--hactool", str(hactool),
+                            "--dest", str(staged)])
+
+            _import_log_line(logfile, f"Importer: {importer}")
+            _import_log_line(logfile, f"hactool: {hactool}")
+            _import_log_line(logfile, f"COMMAND: {shlex.join(command)}")
+            environment = portable_env(root)
+            environment["SAVAGEWIND_WRAPPER_VERSION"] = _wrapper_version()
+            started = time.monotonic()
+            try:
+                proc = subprocess.Popen(command, cwd=root, env=environment,
+                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                        start_new_session=True, bufsize=0)
+            except BaseException:
+                _import_log_line(logfile, "ERROR: failed to start the importer subprocess.")
+                _import_log_traceback(logfile)
+                raise
+
             lines = bytearray()
             phase_start = time.monotonic()
             phase_name = None
             import re
+
+            def consume_line(raw):
+                nonlocal phase_start, phase_name
+                line = raw.decode("utf-8", "replace").rstrip("\r")
+                if not line:
+                    return
+                _import_log_line(logfile, f"[importer stdout+stderr] {line}")
+                nca = re.match(r"NCA progress (base|update|aoc[12]-[0-9]+) ([0-9]+)/([0-9]+)", line)
+                romfs = re.match(r"RomFS file ([0-9]+)/([0-9]+):", line)
+                if nca and int(nca.group(3)):
+                    name = nca.group(1)
+                    if phase_name != name:
+                        phase_name, phase_start = name, time.monotonic()
+                    done, total = int(nca.group(2)), int(nca.group(3))
+                    label = "base" if name == "base" else (
+                        "atualização" if name == "update" else name)
+                    title = f"Copiando NCA {label}"
+                    snapshot = import_detail(title, done, total, int(done == total), 1,
+                                             "arquivo NCA", phase_start)
+                    emit("live", snapshot, round(100 * done / total, 1))
+                elif romfs and int(romfs.group(2)):
+                    if phase_name != "romfs":
+                        phase_name, phase_start = "romfs", time.monotonic()
+                    count, total = int(romfs.group(1)), int(romfs.group(2))
+                    elapsed = time.monotonic() - phase_start
+                    if elapsed >= 4 and count > 1 and count < total:
+                        remaining = int(elapsed * (total - count) / count)
+                        eta = f"{remaining // 60:02d}:{remaining % 60:02d}"
+                    elif count == total:
+                        eta = "00:00"
+                    else:
+                        eta = "calculando..."
+                    snapshot = (f"Extraindo RomFS: {100 * count / total:.1f}%\n"
+                                f"Arquivos extraídos: {count} / {total}\n"
+                                f"{count} de {total} arquivos\nETA: {eta}")
+                    emit("live", snapshot, round(100 * count / total, 1))
+                elif line.startswith((
+                        "Checking ", "Package ", "Selected Base:", "Selected Update:",
+                        "No AddOnContent", "Selected DLC", "Display version",
+                        "Post-extraction inventory:", "Essential file ",
+                        "Extraction summary:", "DLC ", "Game files ready",
+                        "Import completed successfully.")):
+                    emit("stage", line[:180], None)
+
             with selectors.DefaultSelector() as selection:
                 selection.register(proc.stdout, selectors.EVENT_READ)
                 try:
@@ -1045,66 +1199,41 @@ def import_packages(root, paths, emit, cancel):
                             while b"\n" in lines:
                                 raw, _, tail = lines.partition(b"\n")
                                 lines = bytearray(tail)
-                                line = raw.decode("utf-8", "replace").strip()
-                                if not line:
-                                    continue
-                                logfile.write(line + "\n")
-                                nca = re.match(r"NCA progress (base|update) (\d+)/(\d+)", line)
-                                romfs = re.match(r"RomFS file (\d+)/(\d+):", line)
-                                if nca and int(nca.group(3)):
-                                    name = nca.group(1)
-                                    if phase_name != name:
-                                        phase_name, phase_start = name, time.monotonic()
-                                    done, total = int(nca.group(2)), int(nca.group(3))
-                                    label = "base" if name == "base" else "atualização"
-                                    title = f"Copiando NCA {label}"
-                                    snapshot = import_detail(title, done, total,
-                                                             int(done == total), 1,
-                                                             "arquivo NCA", phase_start)
-                                    emit("live", snapshot, round(100 * done / total, 1))
-                                elif romfs and int(romfs.group(2)):
-                                    if phase_name != "romfs":
-                                        phase_name, phase_start = "romfs", time.monotonic()
-                                    count, total = int(romfs.group(1)), int(romfs.group(2))
-                                    # The file count is known only after the RomFS index is read.
-                                    elapsed = time.monotonic() - phase_start
-                                    if elapsed >= 4 and count > 1 and count < total:
-                                        remaining = int(elapsed * (total - count) / count)
-                                        eta = f"{remaining // 60:02d}:{remaining % 60:02d}"
-                                    elif count == total:
-                                        eta = "00:00"
-                                    else:
-                                        eta = "calculando..."
-                                    snapshot = (f"Extraindo RomFS: {100 * count / total:.1f}%\n"
-                                                f"Arquivos extraídos: {count} / {total}\n"
-                                                f"{count} de {total} arquivos\n"
-                                                f"ETA: {eta}")
-                                    emit("live", snapshot, round(100 * count / total, 1))
-                                elif re.match(r"Extracted \\d+ RomFS files", line):
-                                    # The live file counter already displays this milestone.
-                                    continue
-                                elif line.startswith(("Checking ", "Inspect", "Merging ",
-                                                      "Copying ", "Extracting ", "Expanding ",
-                                                      "Verified ", "Game files ready")):
-                                    emit("stage", line[:180], None)
-                                else:
-                                    emit("log", line, None)
+                                consume_line(raw)
                         if proc.poll() is not None and not selection.get_map():
                             break
-                except BaseException:
+                except BaseException as error:
+                    _import_log_line(logfile, f"ERROR: importer interrupted: {error}")
+                    _import_log_traceback(logfile)
                     stop_process(proc)
                     raise
             proc.wait()
             if lines:
-                logfile.write(lines.decode("utf-8", "replace"))
-        check_cancel(cancel)
-        if proc.returncode != 0 or not valid_game(staged):
-            raise InstallError(f"A importação falhou. Consulte {log_path}.")
-        os.replace(staged, game_files(root))
+                consume_line(bytes(lines))
+            duration = time.monotonic() - started
+            _import_log_line(logfile, f"COMMAND RESULT: exit code={proc.returncode}; "
+                                      f"duration={duration:.3f}s.")
+            if proc.returncode != 0:
+                raise InstallError(f"A importação falhou (exit code {proc.returncode}). "
+                                   f"Consulte {log_path}.")
+            if not valid_game(staged):
+                raise InstallError("A extração terminou, mas faltam arquivos essenciais em "
+                                   f"{staged}. Consulte {log_path}.")
+            os.replace(staged, game_files(root))
+            _import_log_line(logfile, "Atomic install: staging directory moved to root/.")
+            _import_log_line(logfile, "=== Import completed successfully ===")
         emit("progress", "Pacotes importados e verificados.", 100)
+    except BaseException as error:
+        try:
+            with log_path.open("a", encoding="utf-8") as logfile:
+                _import_log_line(logfile, f"FATAL: {type(error).__name__}: {error}")
+                _import_log_traceback(logfile)
+        except OSError:
+            pass
+        raise
     finally:
-        shutil.rmtree(temp, ignore_errors=True)
-
+        if temp is not None:
+            shutil.rmtree(temp, ignore_errors=True)
 
 class Pipeline:
     def __init__(self, root, emit, ask, cancel, prs=None, mode="install",

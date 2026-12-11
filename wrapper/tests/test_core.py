@@ -474,5 +474,144 @@ class PortableTests(unittest.TestCase):
             download.assert_not_called()
 
 
+class ImportDiagnosticsTests(unittest.TestCase):
+    def test_collect_files_keeps_each_addon_in_its_own_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "source"
+            for name in ("exefs/main", "exefs/main.npdm",
+                         "romfs/System/Version.txt",
+                         "aoc1/System/AocVersion.txt",
+                         "aoc2/System/AocVersion.txt"):
+                target = source / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(name.encode())
+            files = core.collect_files(source, threading.Event())
+            relative = {rel.as_posix() for _, rel, _ in files}
+            self.assertIn("romfs/System/Version.txt", relative)
+            self.assertIn("aoc1/System/AocVersion.txt", relative)
+            self.assertIn("aoc2/System/AocVersion.txt", relative)
+            self.assertNotIn("romfs/System/AocVersion.txt", relative)
+
+    def make_import_fixture(self, root, exit_code=0, traceback_text=False):
+        bindir = root / "tools"
+        bindir.mkdir()
+        importer = bindir / "swextract"
+        interpreter = sys.executable
+        failure = (
+            "try:\n    raise RuntimeError('synthetic import failure')\n"
+            "except Exception:\n    traceback.print_exc()\n"
+        ) if traceback_text else ""
+        install = (
+            "dest = Path(sys.argv[sys.argv.index('--dest') + 1])\n"
+            "if int(" + str(exit_code) + ") == 0:\n"
+            "    (dest / 'exefs').mkdir(parents=True)\n"
+            "    (dest / 'romfs' / 'System').mkdir(parents=True)\n"
+            "    (dest / 'exefs' / 'main').write_bytes(b'NSO0')\n"
+            "    (dest / 'exefs' / 'main.npdm').write_bytes(b'META')\n"
+            "    (dest / 'romfs' / 'System' / 'Version.txt').write_text('1.9.0')\n"
+            "    (dest / 'aoc1' / 'System').mkdir(parents=True)\n"
+            "    (dest / 'aoc1' / 'System' / 'AocVersion.txt').write_text('3.0')\n"
+            "    (dest / 'aoc2' / 'System').mkdir(parents=True)\n"
+            "    (dest / 'aoc2' / 'System' / 'AocVersion.txt').write_text('3.0')\n"
+        )
+        source = (
+            f"#!{interpreter}\n"
+            "import sys, traceback\n"
+            "from pathlib import Path\n"
+            "print('Checking Base and optional Update packages...', flush=True)\n"
+            "print('CNMT TitleID=01007EF00011E000 type=Application version=0', flush=True)\n"
+            "print('FULL_STDOUT_MARKER: metadata inventory complete', flush=True)\n"
+            "print('FULL_STDERR_MARKER: diagnostic stream complete', file=sys.stderr, flush=True)\n"
+            + failure + install +
+            "sys.exit(" + str(exit_code) + ")\n"
+        )
+        importer.write_text(source)
+        importer.chmod(0o755)
+        hactool = bindir / "hactool"
+        hactool.write_bytes(b"fixture")
+        base = root / "base.xci"
+        base.write_bytes(b"base package")
+        keys = root / "prod.keys"
+        keys.write_text("DO_NOT_LOG_THIS_SECRET_KEY")
+        return bindir, importer, hactool, base, keys
+
+    def test_import_log_has_session_inventory_command_and_full_success_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".sw-wrapper").mkdir()
+            bindir, importer, hactool, base, keys = self.make_import_fixture(root)
+            dlc = root / "master-trials.nsp"
+            dlc.write_bytes(b"standalone DLC package")
+            events = []
+            with mock.patch.dict(os.environ, {
+                    "SAVAGEWIND_WRAPPER_BINDIR": str(bindir),
+                    "SAVAGEWIND_WRAPPER_VERSION": "unit-test-version"}):
+                core.import_packages(
+                    root, {"base": str(base), "update": "", "dlc1": str(dlc),
+                           "keys": str(keys)},
+                    lambda *args: events.append(args), threading.Event())
+            log = (root / ".sw-wrapper/import.log").read_text()
+            self.assertIn("=== Savage Wind import session ===", log)
+            self.assertIn("Wrapper version: unit-test-version", log)
+            self.assertIn("Platform:", log)
+            self.assertIn("Base package:", log)
+            self.assertIn("Update package: not selected", log)
+            self.assertIn("DLC package 1:", log)
+            self.assertIn("--dlc", log)
+            self.assertIn(str(dlc), log)
+            self.assertIn("prod.keys:", log)
+            self.assertIn("CNMT TitleID=01007EF00011E000", log)
+            self.assertIn("COMMAND:", log)
+            self.assertIn("FULL_STDOUT_MARKER: metadata inventory complete", log)
+            self.assertIn("FULL_STDERR_MARKER: diagnostic stream complete", log)
+            self.assertIn("exit code=0", log)
+            self.assertNotIn("DO_NOT_LOG_THIS_SECRET_KEY", log)
+            self.assertTrue((root / "root/aoc1/System/AocVersion.txt").is_file())
+            self.assertTrue((root / "root/aoc2/System/AocVersion.txt").is_file())
+            self.assertFalse(any("FULL_STDOUT_MARKER" in str(event) for event in events))
+            self.assertTrue(all(len(line) > 20 and line[4] == "-"
+                                for line in log.splitlines()))
+
+    def test_import_log_preserves_complete_failure_diagnostics_and_traceback(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".sw-wrapper").mkdir()
+            bindir, importer, hactool, base, keys = self.make_import_fixture(
+                root, exit_code=9, traceback_text=True)
+            with mock.patch.dict(os.environ, {
+                    "SAVAGEWIND_WRAPPER_BINDIR": str(bindir),
+                    "SAVAGEWIND_WRAPPER_VERSION": "unit-test-version"}):
+                with self.assertRaisesRegex(core.InstallError, "exit code 9"):
+                    core.import_packages(
+                        root, {"base": str(base), "update": "", "keys": str(keys)},
+                        lambda *_: None, threading.Event())
+            log = (root / ".sw-wrapper/import.log").read_text()
+            self.assertIn("FULL_STDOUT_MARKER: metadata inventory complete", log)
+            self.assertIn("FULL_STDERR_MARKER: diagnostic stream complete", log)
+            self.assertIn("Traceback (most recent call last):", log)
+            self.assertIn("RuntimeError: synthetic import failure", log)
+            self.assertIn("exit code=9", log)
+            self.assertIn("FATAL: InstallError:", log)
+            self.assertTrue(all(len(line) > 20 and line[4] == "-"
+                                for line in log.splitlines()))
+
+    def test_invalid_paths_are_logged_before_importer_validation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".sw-wrapper").mkdir()
+            with self.assertRaisesRegex(core.InstallError, "Selecione o pacote Base"):
+                core.import_packages(
+                    root, {"base": "", "update": "", "keys": ""},
+                    lambda *_: None, threading.Event())
+            log = (root / ".sw-wrapper/import.log").read_text()
+            self.assertIn("=== Savage Wind import session ===", log)
+            self.assertIn("Base package: not selected", log)
+            self.assertIn("prod.keys: not selected", log)
+            self.assertIn("FATAL: InstallError:", log)
+            self.assertIn("Traceback (most recent call last):", log)
+            self.assertTrue(all(len(line) > 20 and line[4] == "-"
+                                for line in log.splitlines()))
+
+
 if __name__ == "__main__":
     unittest.main()
