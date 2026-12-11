@@ -610,16 +610,18 @@ class Window(Gtk.Window):
         except (InstallError, OSError, ValueError) as error:
             self.alert(str(error))
             return
-        message = ("Savage Wind was already registered in Steam."
-                   if result.already_added else
-                   "Savage Wind was added to Steam.")
-        message += "\n\nThe shortcut starts the game directly in play mode, "
-        message += "without opening the Savage Wind setup window."
-        message += "\n\nStart Steam again to see the new library entry."
+        message = tr(
+            "Savage Wind was already registered in Steam." if result.already_added
+            else "Savage Wind was added to Steam.", self.language)
+        message += "\n\n" + tr(
+            "The shortcut starts the game directly in play mode, without opening the Savage Wind setup window.",
+            self.language)
+        message += "\n\n" + tr(
+            "Start Steam again to see the new library entry.", self.language)
         dialog = Gtk.MessageDialog(
             transient_for=self if self.get_visible() else None, modal=True,
             message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK,
-            text=tr(message, self.language))
+            text=message)
         dialog.run()
         dialog.destroy()
 
