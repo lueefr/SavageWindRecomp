@@ -133,22 +133,10 @@ def inspect_package(path, keys, label):
     for record, _ in records:
         progress(f"NCA {record['name']}: header TitleID={record['title_id']}, "
                  f"type={record['content_type']}, size={record['size']} bytes.")
+    ex.require(bool(cnmts), f"{label} package has no readable CNMT metadata.")
     by_id = {record["name"][:-4].lower(): record for record, _ in records
              if record["name"].lower().endswith(".nca")}
-    for item in cnmts:
-        progress(f"CNMT {item['source']}: TitleID={item['title_id']}, "
-                 f"type={item['type']} (0x{item['type_id']:02X}), "
-                 f"version={item['version']} (v{item['version']}), "
-                 f"ApplicationId={item['application_id']}, "
-                 f"MetaNCA={item['meta_nca']}, contents={item['content_count']}.")
-        for content in item["contents"]:
-            linked = by_id.get(content["content_id"])
-            progress(f"  ContentId={content['content_id']} "
-                     f"type={content['content_type_name']} "
-                     f"nca={linked['name'] if linked else 'NOT FOUND'}"
-                     f"{' header-type=' + str(linked['content_type']) if linked else ''}.")
-    ex.require(bool(cnmts), f"{label} package has no readable CNMT metadata.")
-    return {
+    package = {
         "path": path,
         "kind": kind,
         "entries": entries,
@@ -160,6 +148,24 @@ def inspect_package(path, keys, label):
                     for record, header in records
                     if record["name"].lower().endswith(".nca")},
     }
+    for item in cnmts:
+        try:
+            display = display_version(package, item, keys)
+        except Exception as error:
+            display = f"unavailable ({type(error).__name__}: {error})"
+        item["display_version"] = display
+        progress(f"CNMT {item['source']}: TitleID={item['title_id']}, "
+                 f"type={item['type']} (0x{item['type_id']:02X}), "
+                 f"version={item['version']} (v{item['version']}), "
+                 f"display version={display}, ApplicationId={item['application_id']}, "
+                 f"MetaNCA={item['meta_nca']}, contents={item['content_count']}.")
+        for content in item["contents"]:
+            linked = by_id.get(content["content_id"])
+            progress(f"  ContentId={content['content_id']} "
+                     f"type={content['content_type_name']} "
+                     f"nca={linked['name'] if linked else 'NOT FOUND'}"
+                     f"{' header-type=' + str(linked['content_type']) if linked else ''}.")
+    return package
 
 
 def title_candidates(package, title_id, kind):
@@ -218,11 +224,34 @@ def resolve_titles(base_package, update_package=None):
              f"CNMT v{base_title['version']} from {base_package['path']}.")
     progress(f"Selected Update: {patch['title_id']} Patch CNMT "
              f"v{patch['version']} from {patch_package['path']} ({origin}).")
-    for item, package, source_name in patches:
-        if item is not patch:
-            progress(f"Ignored embedded/external Patch {item['title_id']} "
-                     f"v{item['version']} from {package['path']}: "
-                     f"superseded by selected v{patch['version']} ({origin}).")
+    selected_keys = {
+        (base_title["title_id"], base_title["version"], id(base_package)),
+        (patch["title_id"], patch["version"], id(patch_package)),
+    }
+    selected_keys.update(
+        (item["title_id"], item["version"], id(package))
+        for item, package, _source_name in addons.values())
+    for package, package_label in ((base_package, "Base"), (update_package, "external Update")):
+        if package is None:
+            continue
+        for item in package["cnmts"]:
+            identity = (item["title_id"], item["version"], id(package))
+            if identity in selected_keys:
+                continue
+            if item["title_id"] not in (BASE_ID, PATCH_ID, *DLC_IDS):
+                reason = "Title ID does not belong to BOTW Base, Patch or supported DLC"
+            elif item["type"] not in ("Application", "Patch", "AddOnContent"):
+                reason = "unsupported CNMT content type"
+            elif item["title_id"] == BASE_ID and item["type"] != "Application":
+                reason = "Base Title ID is not an Application CNMT"
+            elif item["title_id"] == PATCH_ID:
+                reason = "superseded by a newer selected Patch or belongs to another Application"
+            elif item["title_id"] in DLC_IDS and item["type"] != "AddOnContent":
+                reason = "DLC Title ID is not an AddOnContent CNMT"
+            else:
+                reason = "AddOnContent is not associated with the BOTW Application"
+            progress(f"Ignored {package_label} CNMT TitleID={item['title_id']} "
+                     f"type={item['type']} version={item['version']}: {reason}.")
     for index in (1, 2):
         if index in addons:
             item, package, source_name = addons[index]
