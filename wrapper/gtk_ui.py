@@ -176,6 +176,10 @@ class Window(Gtk.Window):
         self.label(self.play_button, "Play existing game", "set_label")
         self.play_button.connect("clicked", self.play_existing)
         mode_actions.pack_start(self.play_button, True, True, 0)
+        self.steam_button = Gtk.Button()
+        self.label(self.steam_button, "Add game to Steam", "set_label")
+        self.steam_button.connect("clicked", self.add_to_steam)
+        mode_actions.pack_start(self.steam_button, True, True, 0)
         self.build_button = Gtk.Button()
         self.label(self.build_button, "Build AppImage", "set_label")
         self.build_button.connect("clicked", self.build_image)
@@ -388,6 +392,8 @@ class Window(Gtk.Window):
         self.install_button.set_visible(not existing or not runtime)
         self.play_button.set_visible(existing and bool(runtime))
         self.play_button.set_sensitive(existing and bool(runtime) and compiled_code(self.root))
+        self.steam_button.set_visible(existing and bool(runtime))
+        self.steam_button.set_sensitive(existing and bool(runtime) and compiled_code(self.root) and not self.running)
         self.native_button.set_visible(existing and bool(runtime))
         self.build_button.set_visible(bool(runtime))
         self.mod_button.set_sensitive(valid_game(self.root / "root") and not self.running)
@@ -567,6 +573,55 @@ class Window(Gtk.Window):
     def play_existing(self, *_):
         if valid_game(self.root / "root"):
             self.start("__reuse__", mode="play", prs=None)
+
+    def add_to_steam(self, *_):
+        if self.running:
+            return
+        from .steam import SteamError, add_game_to_steam, steam_targets
+        try:
+            targets = steam_targets()
+            if not targets:
+                raise SteamError(
+                    "Steam was not found. Open Steam, sign in, and try again.")
+            target = targets[0]
+            if len(targets) > 1:
+                dialog = Gtk.Dialog(
+                    title=tr("Steam", self.language),
+                    transient_for=self if self.get_visible() else None,
+                    flags=Gtk.DialogFlags.MODAL)
+                dialog.add_button(tr("Cancel", self.language), Gtk.ResponseType.CANCEL)
+                dialog.add_button(tr("Select", self.language), Gtk.ResponseType.OK)
+                combo = Gtk.ComboBoxText()
+                for item in targets:
+                    combo.append_text(item.label)
+                combo.set_active(0)
+                dialog.get_content_area().pack_start(
+                    Gtk.Label(label=tr("Select Steam account:", self.language)),
+                    False, False, 8)
+                dialog.get_content_area().pack_start(combo, False, False, 8)
+                dialog.show_all()
+                response = dialog.run()
+                index = combo.get_active()
+                dialog.destroy()
+                if response != Gtk.ResponseType.OK or index < 0:
+                    return
+                target = targets[index]
+            result = add_game_to_steam(self.root, target)
+        except (InstallError, OSError, ValueError) as error:
+            self.alert(str(error))
+            return
+        message = ("Savage Wind was already registered in Steam."
+                   if result.already_added else
+                   "Savage Wind was added to Steam.")
+        message += "\n\nThe shortcut starts the game directly in play mode, "
+        message += "without opening the Savage Wind setup window."
+        message += "\n\nStart Steam again to see the new library entry."
+        dialog = Gtk.MessageDialog(
+            transient_for=self if self.get_visible() else None, modal=True,
+            message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.OK,
+            text=tr(message, self.language))
+        dialog.run()
+        dialog.destroy()
 
     def append_log(self, message, live=False):
         # Replace only the active progress block; preserve finished steps above it.
