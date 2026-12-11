@@ -176,7 +176,7 @@ def title_candidates(package, title_id, kind):
             and item["application_id"] == BASE_ID]
 
 
-def resolve_titles(base_package, update_package=None):
+def resolve_titles(base_package, update_package=None, dlc_packages=()):
     """Choose Base, newest compatible Patch and latest available DLCs."""
     base_candidates = [item for item in base_package["cnmts"]
                        if item["title_id"] == BASE_ID and item["type"] == "Application"]
@@ -209,6 +209,14 @@ def resolve_titles(base_package, update_package=None):
     packages = [(base_package, "Base package")]
     if update_package is not None and update_package is not base_package:
         packages.append((update_package, "external Update"))
+    for index, package in enumerate(dlc_packages, 1):
+        matches = [item for item in package["cnmts"]
+                   if item["title_id"] in DLC_IDS
+                   and item["type"] == "AddOnContent"
+                   and item["application_id"] == BASE_ID]
+        ex.require(bool(matches),
+                   f"DLC package {package['path']} has no supported BOTW AddOnContent CNMT.")
+        packages.append((package, f"DLC package {index}"))
     for package, source_name in packages:
         for item in package["cnmts"]:
             index = DLC_IDS.get(item["title_id"])
@@ -216,8 +224,9 @@ def resolve_titles(base_package, update_package=None):
                     or item["application_id"] != BASE_ID):
                 continue
             current = addons.get(index)
-            if current is None or (item["version"], source_name == "external Update") > (
-                    current[0]["version"], current[2] == "external Update"):
+            preferred = source_name != "Base package"
+            if current is None or (item["version"], preferred) > (
+                    current[0]["version"], current[2] != "Base package"):
                 addons[index] = (item, package, source_name)
 
     progress(f"Selected Base: {base_title['title_id']} Application "
@@ -231,9 +240,7 @@ def resolve_titles(base_package, update_package=None):
     selected_keys.update(
         (item["title_id"], item["version"], id(package))
         for item, package, _source_name in addons.values())
-    for package, package_label in ((base_package, "Base"), (update_package, "external Update")):
-        if package is None:
-            continue
+    for package, package_label in packages:
         for item in package["cnmts"]:
             identity = (item["title_id"], item["version"], id(package))
             if identity in selected_keys:
@@ -520,7 +527,7 @@ def summarize_game(destination, addons):
              "separate from romfs/.")
 
 
-def import_game(base, update, keys_path, hactool, destination):
+def import_game(base, update, keys_path, hactool, destination, dlc_paths=()):
     base = Path(base).expanduser().resolve()
     update = Path(update).expanduser().resolve() if update else None
     keys_path = Path(keys_path).expanduser().resolve()
@@ -531,6 +538,12 @@ def import_game(base, update, keys_path, hactool, destination):
     if update is not None:
         ex.require(update.is_file(), f"Update file not found: {update}")
         ex.require(base != update, "Base game and Update must be different files")
+    dlc_paths = [Path(value).expanduser().resolve() for value in dlc_paths]
+    all_inputs = [base, *([update] if update is not None else []), *dlc_paths]
+    ex.require(len(set(all_inputs)) == len(all_inputs),
+               "Base, Update and DLC package paths must be distinct")
+    for path in dlc_paths:
+        ex.require(path.is_file(), f"DLC package not found: {path}")
     ex.require(hactool.is_file(), "The bundled hactool executable is missing")
     ex.require(not destination.exists() and not destination.is_symlink(),
                "Destination already exists; choose a new staging directory")
@@ -541,8 +554,12 @@ def import_game(base, update, keys_path, hactool, destination):
     progress("Checking Base and optional Update packages...")
     base_package = inspect_package(base, keys, "Base")
     update_package = inspect_package(update, keys, "external Update") if update else None
+    dlc_packages = [
+        inspect_package(path, keys, f"DLC {index}")
+        for index, path in enumerate(dlc_paths, 1)
+    ]
     base_title, patch_title, patch_package, addons = resolve_titles(
-        base_package, update_package)
+        base_package, update_package, dlc_packages)
     base_record, base_header, _ = selected_program(base_package, base_title)
     update_record, update_header, update_content_id = selected_program(
         patch_package, patch_title)
@@ -553,6 +570,7 @@ def import_game(base, update, keys_path, hactool, destination):
     packages = [base_package]
     if update_package is not None:
         packages.append(update_package)
+    packages.extend(dlc_packages)
     for package in packages:
         for rights, key in package["tickets"].items():
             ex.require(rights not in tickets or tickets[rights] == key,
@@ -606,7 +624,10 @@ def log_session(args):
     progress(f"Wrapper version: {os.environ.get('SAVAGEWIND_WRAPPER_VERSION', 'portable metadata unavailable')}")
     progress(f"Platform: {platform.system()} {platform.release()} / {platform.machine()}")
     progress(f"Python: {platform.python_version()}")
-    for label, path in (("Base", args.base), ("Update", args.update), ("prod.keys", args.keys)):
+    selected = [("Base", args.base), ("Update", args.update), ("prod.keys", args.keys)]
+    selected.extend((f"DLC package {index}", path)
+                    for index, path in enumerate(args.dlc or (), 1))
+    for label, path in selected:
         if path is None:
             progress(f"{label}: not selected")
             continue
@@ -622,13 +643,15 @@ def main():
     parser.add_argument("--base", type=Path, required=True, help="your Base NSP/XCI")
     parser.add_argument("--update", type=Path,
                         help="optional Patch NSP/XCI; omitted when the Base XCI embeds the required Patch")
+    parser.add_argument("--dlc", type=Path, action="append", default=[],
+                        help="optional BOTW AddOnContent NSP/XCI; may be supplied more than once")
     parser.add_argument("--keys", type=Path, required=True, help="your prod.keys")
     parser.add_argument("--hactool", type=Path, required=True, help="bundled hactool executable")
     parser.add_argument("--dest", type=Path, required=True, help="empty staging directory")
     args = parser.parse_args()
     log_session(args)
     try:
-        import_game(args.base, args.update, args.keys, args.hactool, args.dest)
+        import_game(args.base, args.update, args.keys, args.hactool, args.dest, args.dlc)
     except Exception as error:
         progress(f"Import failed: {error}")
         traceback.print_exc(file=sys.stdout)
