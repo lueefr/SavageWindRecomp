@@ -1178,7 +1178,7 @@ def import_packages(root, paths, emit, cancel):
                             break
                 except BaseException as error:
                     _import_log_line(logfile, f"ERROR: importer interrupted: {error}")
-                    traceback.print_exc(file=logfile)
+                    _import_log_traceback(logfile)
                     stop_process(proc)
                     raise
             proc.wait()
@@ -1201,7 +1201,7 @@ def import_packages(root, paths, emit, cancel):
         try:
             with log_path.open("a", encoding="utf-8") as logfile:
                 _import_log_line(logfile, f"FATAL: {type(error).__name__}: {error}")
-                traceback.print_exc(file=logfile)
+                _import_log_traceback(logfile)
         except OSError:
             pass
         raise
