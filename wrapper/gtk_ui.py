@@ -526,7 +526,8 @@ class Window(Gtk.Window):
                 self.alert(tr("Please select a folder containing exefs/ and romfs/.", self.language))
                 return
         else:
-            source = {name: entry.get_text().strip() for name, entry in self.packages.items()}
+            source = {name: entry.get_text().strip() for name, entry in self.packages.items()
+                       if name not in ("dlc1", "dlc2") or entry.get_text().strip()}
             if (not source["base"] or not Path(source["base"]).is_file()
                     or not source["keys"] or not Path(source["keys"]).is_file()
                     or (source["update"] and not Path(source["update"]).is_file())
