@@ -1178,7 +1178,7 @@ def import_packages(root, paths, emit, cancel):
                     emit("live", snapshot, round(100 * count / total, 1))
                 elif line.startswith((
                         "Checking ", "Package ", "Selected Base:", "Selected Update:",
-                        "Ignored ", "No AddOnContent", "Selected DLC", "Display version",
+                        "No AddOnContent", "Selected DLC", "Display version",
                         "Post-extraction inventory:", "Essential file ",
                         "Extraction summary:", "DLC ", "Game files ready",
                         "Import completed successfully.")):
