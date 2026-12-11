@@ -594,14 +594,15 @@ class Window(QWidget):
         except (InstallError, OSError, ValueError) as error:
             QMessageBox.warning(self, tr("Steam", self.language), str(error))
             return
-        message = ("Savage Wind was already registered in Steam."
-                   if result.already_added else
-                   "Savage Wind was added to Steam.")
-        message += "\n\nThe shortcut starts the game directly in play mode, "
-        message += "without opening the Savage Wind setup window."
-        message += "\n\nStart Steam again to see the new library entry."
-        QMessageBox.information(self, tr("Steam", self.language),
-                                tr(message, self.language))
+        message = tr(
+            "Savage Wind was already registered in Steam." if result.already_added
+            else "Savage Wind was added to Steam.", self.language)
+        message += "\n\n" + tr(
+            "The shortcut starts the game directly in play mode, without opening the Savage Wind setup window.",
+            self.language)
+        message += "\n\n" + tr(
+            "Start Steam again to see the new library entry.", self.language)
+        QMessageBox.information(self, tr("Steam", self.language), message)
 
     def append_log(self, message, live=False):
         # Replace only the active progress block; completed steps remain in history.
