@@ -526,7 +526,7 @@ class Window(QWidget):
         if (not paths["base"] or not Path(paths["base"]).is_file()
                 or not paths["keys"] or not Path(paths["keys"]).is_file()
                 or (paths["update"] and not Path(paths["update"]).is_file())
-                or any(paths[name] and not Path(paths[name]).is_file()
+                or any(paths.get(name) and not Path(paths[name]).is_file()
                        for name in ("dlc1", "dlc2"))):
             QMessageBox.warning(self, tr("Invalid game files", self.language),
                                 tr("Select a valid Base and prod.keys. Update and DLC packages are optional.", self.language))
