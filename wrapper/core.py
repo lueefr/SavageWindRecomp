@@ -1010,7 +1010,7 @@ def import_detail(title, done, total, count, total_count, unit, started):
 
 def _import_log_line(logfile, message):
     timestamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
-    logfile.write(f"{timestamp} {message}\\n")
+    logfile.write(f"{timestamp} {message}\n")
     logfile.flush()
 
 
@@ -1143,7 +1143,7 @@ def import_packages(root, paths, emit, cancel):
 
             def consume_line(raw):
                 nonlocal phase_start, phase_name
-                line = raw.decode("utf-8", "replace").rstrip("\\r")
+                line = raw.decode("utf-8", "replace").rstrip("\r")
                 if not line:
                     return
                 _import_log_line(logfile, f"[importer stdout+stderr] {line}")
@@ -1172,9 +1172,9 @@ def import_packages(root, paths, emit, cancel):
                         eta = "00:00"
                     else:
                         eta = "calculando..."
-                    snapshot = (f"Extraindo RomFS: {100 * count / total:.1f}%\\n"
-                                f"Arquivos extraídos: {count} / {total}\\n"
-                                f"{count} de {total} arquivos\\nETA: {eta}")
+                    snapshot = (f"Extraindo RomFS: {100 * count / total:.1f}%\n"
+                                f"Arquivos extraídos: {count} / {total}\n"
+                                f"{count} de {total} arquivos\nETA: {eta}")
                     emit("live", snapshot, round(100 * count / total, 1))
                 elif line.startswith((
                         "Checking ", "Package ", "Selected Base:", "Selected Update:",
@@ -1196,8 +1196,8 @@ def import_packages(root, paths, emit, cancel):
                                 selection.unregister(key.fileobj)
                                 continue
                             lines.extend(chunk)
-                            while b"\\n" in lines:
-                                raw, _, tail = lines.partition(b"\\n")
+                            while b"\n" in lines:
+                                raw, _, tail = lines.partition(b"\n")
                                 lines = bytearray(tail)
                                 consume_line(raw)
                         if proc.poll() is not None and not selection.get_map():
