@@ -592,6 +592,25 @@ class ImportDiagnosticsTests(unittest.TestCase):
             self.assertIn("RuntimeError: synthetic import failure", log)
             self.assertIn("exit code=9", log)
             self.assertIn("FATAL: InstallError:", log)
+            self.assertTrue(all(len(line) > 20 and line[4] == "-"
+                                for line in log.splitlines()))
+
+    def test_invalid_paths_are_logged_before_importer_validation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / ".sw-wrapper").mkdir()
+            with self.assertRaisesRegex(core.InstallError, "Selecione o pacote Base"):
+                core.import_packages(
+                    root, {"base": "", "update": "", "keys": ""},
+                    lambda *_: None, threading.Event())
+            log = (root / ".sw-wrapper/import.log").read_text()
+            self.assertIn("=== Savage Wind import session ===", log)
+            self.assertIn("Base package: not selected", log)
+            self.assertIn("prod.keys: not selected", log)
+            self.assertIn("FATAL: InstallError:", log)
+            self.assertIn("Traceback (most recent call last):", log)
+            self.assertTrue(all(len(line) > 20 and line[4] == "-"
+                                for line in log.splitlines()))
 
 
 if __name__ == "__main__":
