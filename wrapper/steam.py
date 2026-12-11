@@ -358,7 +358,7 @@ def add_game_to_steam(root, target):
 
     entry = shortcuts[matching] if matching is not None else {}
     previous_entry = dict(entry)
-    entry.update({
+    values = {
         "appid": app_id,
         "AppName": APP_NAME,
         "Exe": executable,
@@ -375,7 +375,12 @@ def add_game_to_steam(root, target):
         "LastPlayTime": _field(entry, "LastPlayTime", 0),
         "FlatpakAppID": _field(entry, "FlatpakAppID", ""),
         "tags": _field(entry, "tags", {}),
-    })
+    }
+    canonical = {name.casefold() for name in values}
+    for key in list(entry):
+        if key.casefold() in canonical and key not in values:
+            del entry[key]
+    entry.update(values)
     already_added = matching is not None
     if matching is not None and entry == previous_entry:
         return SteamResult(target, app_id, target_path, True)
