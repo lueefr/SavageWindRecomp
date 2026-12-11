@@ -528,12 +528,15 @@ def import_game(base, update, keys_path, hactool, destination):
                        "Conflicting common tickets between selected packages")
             tickets[rights] = key
 
-    required = (base_record["size"] + update_record["size"]
-                + sum(record["size"] for _, package, title in addons.values()
-                      for item in title["contents"]
-                      if item["content_type"] in (4, 5)
-                      if (record := package["by_id"].get(item["content_id"])) is not None)
-                + 2 * (18 << 30))
+    addon_size = 0
+    for title, package, _source_name in addons.values():
+        for item in title["contents"]:
+            if item["content_type"] not in (4, 5):
+                continue
+            record = package["by_id"].get(item["content_id"])
+            if record is not None:
+                addon_size += record["size"]
+    required = base_record["size"] + update_record["size"] + addon_size + 2 * (18 << 30)
     available = shutil.disk_usage(destination.parent).free
     progress(f"Checking temporary disk space: {available // (1 << 30)} GiB free, "
              f"{required // (1 << 30) + 1} GiB required.")
