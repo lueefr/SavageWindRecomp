@@ -122,6 +122,40 @@ class CnmtSelectionTests(unittest.TestCase):
         self.assertIs(selected, patch)
         self.assertIs(selected_package, base)
 
+    def test_standalone_dlc_packages_are_assigned_to_separate_aoc_folders(self):
+        app = parse_cnmt(make_cnmt(import_game.BASE_ID, 0, "Application"))
+        patch = parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID))
+        dlc1_title = parse_cnmt(make_cnmt(
+            "01007EF00011F001", 196608, "AddOnContent", import_game.BASE_ID,
+            [("c" * 32, 4)]))
+        dlc2_title = parse_cnmt(make_cnmt(
+            "01007EF00011F002", 196608, "AddOnContent", import_game.BASE_ID,
+            [("d" * 32, 4)]))
+        base = fake_package("base.xci", app)
+        update = fake_package("update.nsp", patch)
+        dlc1 = fake_package("master-trials.nsp", dlc1_title)
+        dlc2 = fake_package("champions-ballad.nsp", dlc2_title)
+        _, _, _, addons = import_game.resolve_titles(base, update, [dlc1, dlc2])
+        self.assertIs(addons[1][0], dlc1_title)
+        self.assertIs(addons[1][1], dlc1)
+        self.assertIs(addons[2][0], dlc2_title)
+        self.assertIs(addons[2][1], dlc2)
+
+    def test_non_botw_file_passed_as_dlc_is_rejected(self):
+        app = parse_cnmt(make_cnmt(import_game.BASE_ID, 0, "Application"))
+        patch = parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID))
+        wrong = parse_cnmt(make_cnmt(
+            "0100000000000000", 196608, "AddOnContent", import_game.BASE_ID))
+        base = fake_package("base.xci", app)
+        update = fake_package("update.nsp", patch)
+        dlc = fake_package("wrong-game.nsp", wrong)
+        with self.assertRaisesRegex(ValueError, "no supported BOTW AddOnContent CNMT"):
+            import_game.resolve_titles(base, update, [dlc])
+
     def test_update_only_or_dlc_only_package_is_rejected_as_base(self):
         update_only = fake_package("update.nsp", parse_cnmt(make_cnmt(
             import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
