@@ -540,12 +540,15 @@ class ImportDiagnosticsTests(unittest.TestCase):
             root = Path(folder)
             (root / ".sw-wrapper").mkdir()
             bindir, importer, hactool, base, keys = self.make_import_fixture(root)
+            dlc = root / "master-trials.nsp"
+            dlc.write_bytes(b"standalone DLC package")
             events = []
             with mock.patch.dict(os.environ, {
                     "SAVAGEWIND_WRAPPER_BINDIR": str(bindir),
                     "SAVAGEWIND_WRAPPER_VERSION": "unit-test-version"}):
                 core.import_packages(
-                    root, {"base": str(base), "update": "", "keys": str(keys)},
+                    root, {"base": str(base), "update": "", "dlc1": str(dlc),
+                           "keys": str(keys)},
                     lambda *args: events.append(args), threading.Event())
             log = (root / ".sw-wrapper/import.log").read_text()
             self.assertIn("=== Savage Wind import session ===", log)
@@ -553,6 +556,9 @@ class ImportDiagnosticsTests(unittest.TestCase):
             self.assertIn("Platform:", log)
             self.assertIn("Base package:", log)
             self.assertIn("Update package: not selected", log)
+            self.assertIn("DLC package 1:", log)
+            self.assertIn("--dlc", log)
+            self.assertIn(str(dlc), log)
             self.assertIn("prod.keys:", log)
             self.assertIn("CNMT TitleID=01007EF00011E000", log)
             self.assertIn("COMMAND:", log)
