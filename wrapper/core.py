@@ -1060,7 +1060,8 @@ def import_packages(root, paths, emit, cancel):
     base = Path(base_value).expanduser().resolve()
     update = Path(update_value).expanduser().resolve() if update_value else None
     keys = Path(keys_value).expanduser().resolve()
-    dlc_values = paths.get("dlc", ())
+    dlc_values = paths.get(
+        "dlc", (paths.get("dlc1", ""), paths.get("dlc2", "")))
     if isinstance(dlc_values, (str, Path)):
         dlc_values = (dlc_values,)
     dlc_paths = [Path(value).expanduser().resolve()
