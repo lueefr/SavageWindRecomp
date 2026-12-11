@@ -35,15 +35,15 @@ def make_cnmt(title_id, version, meta_type, application_id=None, contents=()):
     elif meta_type == "Patch":
         extended = struct.pack("<QIIQ", int(application_id, 16), 0, 0, 0)
     else:
-        extended = struct.pack("<QIB3sQ", int(application_id, 16), 0, 0, b"\\0" * 3, 0)
+        extended = struct.pack("<QIB3sQ", int(application_id, 16), 0, 0, b"\0" * 3, 0)
     header = bytearray(0x20)
     struct.pack_into("<QIB", header, 0, int(title_id, 16), version, type_id)
     struct.pack_into("<HHH", header, 0x0E, len(extended), len(contents), 0)
     rows = bytearray()
     for content_id, content_type in contents:
-        rows.extend(b"\\0" * 0x20)
+        rows.extend(b"\0" * 0x20)
         rows.extend(bytes.fromhex(content_id))
-        rows.extend(b"\\0" * 6)
+        rows.extend(b"\0" * 6)
         rows.extend((content_type, 0))
     payload = bytes(header) + extended + bytes(rows)
     return payload + hashlib.sha256(payload).digest()
@@ -60,7 +60,7 @@ def hfs0(entries):
     payload = bytearray()
     for name, content in entries:
         name_offset = len(strings)
-        strings.extend(name.encode("utf-8") + b"\\0")
+        strings.extend(name.encode("utf-8") + b"\0")
         row = bytearray(0x40)
         struct.pack_into("<QQI", row, 0, len(payload), len(content), name_offset)
         rows.extend(row)
