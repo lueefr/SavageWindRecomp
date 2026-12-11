@@ -43,10 +43,14 @@ def parse_cnmt(data, source="CNMT"):
 
     kind = META_TYPES.get(meta_type, f"Unknown(0x{meta_type:02X})")
     app_id = title_id
-    if meta_type in (0x81, 0x82, 0x84):
+    if meta_type in (0x81, 0x82, 0x83):
         if ext_size < 8:
             raise ValueError(f"{source}: {kind} CNMT has no ApplicationId")
         app_id = struct.unpack_from("<Q", data, 0x20)[0]
+    elif meta_type == 0x84:
+        if ext_size < 16:
+            raise ValueError(f"{source}: {kind} CNMT has no ApplicationId")
+        app_id = struct.unpack_from("<Q", data, 0x28)[0]
 
     contents = []
     for index in range(content_count):
