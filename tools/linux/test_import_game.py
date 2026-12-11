@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """No-game-data regression tests for the Linux NSP import helper."""
+import hashlib
 import struct
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import import_game
+from cnmt import parse_cnmt
 
 
 def example_romfs(path, name="test.txt", contents=b"hello"):
@@ -22,6 +24,114 @@ def example_romfs(path, name="test.txt", contents=b"hello"):
     image[0xa0:0xa0 + len(entry) + len(filename)] = entry + filename
     image[0x100:] = contents
     path.write_bytes(image)
+
+
+def make_cnmt(title_id, version, meta_type, application_id=None, contents=()):
+    """Build an authenticated CNMT fixture with the real 0x38-byte content rows."""
+    type_ids = {"Application": 0x80, "Patch": 0x81, "AddOnContent": 0x82}
+    type_id = type_ids[meta_type]
+    if meta_type == "Application":
+        extended = struct.pack("<QII", 0, 0, 0)
+    elif meta_type == "Patch":
+        extended = struct.pack("<QIIQ", int(application_id, 16), 0, 0, 0)
+    else:
+        extended = struct.pack("<QIB3sQ", int(application_id, 16), 0, 0, b"\\0" * 3, 0)
+    header = bytearray(0x20)
+    struct.pack_into("<QIB", header, 0, int(title_id, 16), version, type_id)
+    struct.pack_into("<HHH", header, 0x0E, len(extended), len(contents), 0)
+    rows = bytearray()
+    for content_id, content_type in contents:
+        rows.extend(b"\\0" * 0x20)
+        rows.extend(bytes.fromhex(content_id))
+        rows.extend(b"\\0" * 6)
+        rows.extend((content_type, 0))
+    payload = bytes(header) + extended + bytes(rows)
+    return payload + hashlib.sha256(payload).digest()
+
+
+def fake_package(name, *cnmts):
+    return {"path": Path(name), "cnmts": list(cnmts)}
+
+
+class CnmtSelectionTests(unittest.TestCase):
+    def test_cnmt_parser_reads_application_patch_and_addon(self):
+        app = parse_cnmt(make_cnmt(
+            import_game.BASE_ID, 0, "Application", contents=[("a" * 32, 0)]))
+        patch = parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID, [("b" * 32, 0)]))
+        addon = parse_cnmt(make_cnmt(
+            "01007EF00011F001", 196608, "AddOnContent",
+            import_game.BASE_ID, [("c" * 32, 4)]))
+        self.assertEqual((app["type"], app["title_id"]), ("Application", import_game.BASE_ID))
+        self.assertEqual((patch["type"], patch["application_id"]),
+                         ("Patch", import_game.BASE_ID))
+        self.assertEqual((addon["type"], addon["title_id"]), ("AddOnContent", "01007EF00011F001"))
+        self.assertEqual(patch["contents"][0]["content_type_name"], "Program")
+        self.assertEqual(addon["contents"][0]["content_type_name"], "Data")
+
+    def test_cnmt_digest_mismatch_is_rejected(self):
+        data = bytearray(make_cnmt(import_game.BASE_ID, 0, "Application"))
+        data[0x08] ^= 1
+        with self.assertRaisesRegex(ValueError, "SHA-256 digest mismatch"):
+            parse_cnmt(bytes(data), "invalid fixture")
+
+    def test_xci_base_application_with_external_nsp_patch(self):
+        base = fake_package("base.xci", parse_cnmt(make_cnmt(
+            import_game.BASE_ID, 0, "Application", contents=[("a" * 32, 0)])))
+        update = fake_package("update.nsp", parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID, [("b" * 32, 0)])))
+        base_title, patch, patch_package, addons = import_game.resolve_titles(base, update)
+        self.assertEqual(base_title["type"], "Application")
+        self.assertEqual(patch["version"], import_game.REQUIRED_PATCH_VERSION)
+        self.assertIs(patch_package, update)
+        self.assertEqual(addons, {})
+
+    def test_super_xci_uses_newer_external_patch_and_keeps_dlc_separate(self):
+        old_patch = parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, 655360, "Patch", import_game.BASE_ID,
+            [("b" * 32, 0)]))
+        app = parse_cnmt(make_cnmt(
+            import_game.BASE_ID, 0, "Application", contents=[("a" * 32, 0)]))
+        dlc1 = parse_cnmt(make_cnmt(
+            "01007EF00011F001", 196608, "AddOnContent", import_game.BASE_ID,
+            [("c" * 32, 4)]))
+        dlc2 = parse_cnmt(make_cnmt(
+            "01007EF00011F002", 196608, "AddOnContent", import_game.BASE_ID,
+            [("d" * 32, 4)]))
+        base = fake_package("super-xci.xci", app, old_patch, dlc1, dlc2)
+        newer = parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID, [("e" * 32, 0)]))
+        external = fake_package("update-1.9.0.nsp", newer)
+        _, selected, selected_package, addons = import_game.resolve_titles(base, external)
+        self.assertEqual(selected["version"], import_game.REQUIRED_PATCH_VERSION)
+        self.assertIs(selected_package, external)
+        self.assertEqual(set(addons), {1, 2})
+        self.assertIs(addons[1][0], dlc1)
+        self.assertIs(addons[2][0], dlc2)
+
+    def test_embedded_required_patch_is_used_without_external_update(self):
+        app = parse_cnmt(make_cnmt(import_game.BASE_ID, 0, "Application"))
+        patch = parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID))
+        base = fake_package("super-xci.xci", app, patch)
+        _, selected, selected_package, _ = import_game.resolve_titles(base)
+        self.assertIs(selected, patch)
+        self.assertIs(selected_package, base)
+
+    def test_update_only_or_dlc_only_package_is_rejected_as_base(self):
+        update_only = fake_package("update.nsp", parse_cnmt(make_cnmt(
+            import_game.PATCH_ID, import_game.REQUIRED_PATCH_VERSION, "Patch",
+            import_game.BASE_ID)))
+        dlc_only = fake_package("dlc.nsp", parse_cnmt(make_cnmt(
+            "01007EF00011F001", 196608, "AddOnContent", import_game.BASE_ID)))
+        for package in (update_only, dlc_only):
+            with self.subTest(path=package["path"]), self.assertRaisesRegex(
+                    ValueError, "does not contain the BOTW Application CNMT"):
+                import_game.resolve_titles(package)
 
 
 class ImportTest(unittest.TestCase):
