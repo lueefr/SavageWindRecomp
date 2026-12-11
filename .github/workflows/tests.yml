@@ -31,6 +31,7 @@ jobs:
       simd: ${{ steps.filter.outputs.simd }}
       translate: ${{ steps.filter.outputs.translate }}
       feedback_alias: ${{ steps.filter.outputs.feedback_alias }}
+      wrapper: ${{ steps.filter.outputs.wrapper }}
     steps:
       - uses: dorny/paths-filter@v4
         id: filter
@@ -64,6 +65,12 @@ jobs:
               - 'runtime/nvn/maxwell/**'
               - 'tools/test_translate*'
               - '.github/workflows/tests.yml'
+            wrapper:
+              - 'wrapper/**'
+              - 'tools/linux/import_game.py'
+              - 'tools/linux/test_import_game.py'
+              - 'tools/linux/nsp_vendor/**'
+              - '.github/workflows/tests.yml'
 
   # Every text the menus use has a translation in each runtime/ui/i18n/<lang>.inc, and none is left unused.
   i18n:
@@ -74,6 +81,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: python3 tools/i18n_check.py
+
+  # Portable launcher, CNMT/XCI import and log regressions use synthetic packages only.
+  portable_wrapper:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.wrapper == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Syntax and unit tests
+        run: |
+          python -m compileall -q wrapper tools/linux/import_game.py tools/linux/nsp_vendor
+          python -m unittest discover -s wrapper/tests -v
+          python -m pip install cryptography==46.0.4
+          PYTHONPATH=tools/linux python tools/linux/test_import_game.py
+          sh -n tools/linux/wrapper_AppRun
+          bash -n tools/linux/build_wrapper.sh
 
   # layout.py, gen.py and sw_probe.py agree on synthetic NSOs sized like a big game's (no game code).
   layout:
