@@ -257,6 +257,7 @@ def _write_shortcuts(path, document):
     data = serialize_shortcuts(document)
     previous_mode = None
     backup = None
+    existed = path.exists()
     if path.is_symlink():
         raise SteamError("shortcuts.vdf é um link simbólico; nada foi alterado.")
     if path.exists():
@@ -293,7 +294,7 @@ def _write_shortcuts(path, document):
             pass
         if backup is not None and backup.exists():
             os.replace(backup, path)
-        elif path.exists() and not data:
+        elif not existed and path.exists():
             path.unlink()
         raise
     return backup
@@ -356,6 +357,7 @@ def add_game_to_steam(root, target):
             raise SteamError("O AppID calculado já pertence a outro atalho da Steam.")
 
     entry = shortcuts[matching] if matching is not None else {}
+    previous_entry = dict(entry)
     entry.update({
         "appid": app_id,
         "AppName": APP_NAME,
@@ -375,6 +377,8 @@ def add_game_to_steam(root, target):
         "tags": _field(entry, "tags", {}),
     })
     already_added = matching is not None
+    if matching is not None and entry == previous_entry:
+        return SteamResult(target, app_id, target_path, True)
     if matching is None:
         numeric = [int(key) for key in shortcuts if str(key).isdecimal()]
         next_key = str(max(numeric, default=-1) + 1)
