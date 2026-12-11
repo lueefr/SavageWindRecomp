@@ -53,6 +53,22 @@ def fake_package(name, *cnmts):
     return {"path": Path(name), "cnmts": list(cnmts)}
 
 
+def hfs0(entries):
+    """Build a minimal HFS0 partition for exercising the XCI secure-partition parser."""
+    strings = bytearray()
+    rows = bytearray()
+    payload = bytearray()
+    for name, content in entries:
+        name_offset = len(strings)
+        strings.extend(name.encode("utf-8") + b"\\0")
+        row = bytearray(0x40)
+        struct.pack_into("<QQI", row, 0, len(payload), len(content), name_offset)
+        rows.extend(row)
+        payload.extend(content)
+    header = b"HFS0" + struct.pack("<III", len(entries), len(strings), 0)
+    return header + rows + strings + payload
+
+
 class CnmtSelectionTests(unittest.TestCase):
     def test_cnmt_parser_reads_application_patch_and_addon(self):
         app = parse_cnmt(make_cnmt(
@@ -169,6 +185,24 @@ class CnmtSelectionTests(unittest.TestCase):
 
 
 class ImportTest(unittest.TestCase):
+    def test_xci_secure_partition_is_enumerated(self):
+        from nsp_vendor import extract_exefs
+        content_name = "0123456789abcdef0123456789abcdef.nca"
+        secure = hfs0([(content_name, b"synthetic NCA payload")])
+        root = hfs0([("secure", secure)])
+        header = bytearray(0x138)
+        header[0x100:0x104] = b"HEAD"
+        struct.pack_into("<Q", header, 0x130, len(header))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "combined.xci"
+            path.write_bytes(bytes(header) + root)
+            with path.open("rb") as source:
+                kind, entries = extract_exefs.container_entries(source, path.stat().st_size)
+                self.assertEqual(kind, "xci")
+                self.assertEqual([name for name, _, _ in entries], [content_name])
+                source.seek(entries[0][1])
+                self.assertEqual(source.read(entries[0][2]), b"synthetic NCA payload")
+
     def test_materialize(self):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
