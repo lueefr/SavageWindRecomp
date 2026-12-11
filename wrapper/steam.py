@@ -318,10 +318,11 @@ def add_game_to_steam(root, target):
     env_executable = shutil.which("env") or "/usr/bin/env"
     if not Path(env_executable).is_file():
         raise SteamError("Não foi encontrado /usr/bin/env para iniciar o jogo diretamente.")
+    if any("\0" in value or '"' in value for value in
+           (env_executable, str(root))):
+        raise SteamError("O caminho da instalação contém caracteres incompatíveis com atalhos Steam.")
     executable = f'"{env_executable}"'
     start_dir = f'"{root}"'
-    if any("\0" in value or '"' in value for value in (executable, start_dir)):
-        raise SteamError("O caminho da instalação contém caracteres incompatíveis com atalhos Steam.")
     launch_options = _launch_options(root, runtime)
     app_id = _signed_app_id(executable, APP_NAME)
     target_path = target.shortcuts
