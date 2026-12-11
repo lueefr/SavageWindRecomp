@@ -1052,46 +1052,10 @@ def _import_file_info(label, value):
 def import_packages(root, paths, emit, cancel):
     # The isolated importer runs as a process group: Cancel kills hactool as well.
     root = Path(root).resolve()
-    base_value = str(paths.get("base") or "").strip()
-    update_value = str(paths.get("update") or "").strip()
-    keys_value = str(paths.get("keys") or "").strip()
-    if not base_value or not keys_value:
-        raise InstallError("Selecione o pacote Base e o arquivo prod.keys.")
-    base = Path(base_value).expanduser().resolve()
-    update = Path(update_value).expanduser().resolve() if update_value else None
-    keys = Path(keys_value).expanduser().resolve()
-    dlc_values = paths.get(
-        "dlc", (paths.get("dlc1", ""), paths.get("dlc2", "")))
-    if isinstance(dlc_values, (str, Path)):
-        dlc_values = (dlc_values,)
-    dlc_paths = [Path(value).expanduser().resolve()
-                 for value in dlc_values if str(value).strip()]
-    if (not base.is_file() or not keys.is_file()
-            or (update is not None and not update.is_file())
-            or any(not path.is_file() for path in dlc_paths)):
-        raise InstallError("Base, Update (quando informado), DLCs e prod.keys devem ser arquivos legíveis.")
-    all_inputs = [base, *([update] if update is not None else []), *dlc_paths]
-    if len(set(all_inputs)) != len(all_inputs):
-        raise InstallError("Base, Update e DLCs devem apontar para arquivos distintos.")
-    if game_files(root).exists() or game_files(root).is_symlink():
-        raise InstallError("A pasta root/ já existe. Não será sobrescrita.")
-    bindir = os.environ.get("SAVAGEWIND_WRAPPER_BINDIR")
-    if not bindir:
-        raise InstallError("Os utilitários de importação não estão disponíveis nesta execução.")
-    binroot = Path(bindir)
-    importer, hactool = binroot / "swextract", binroot / "hactool"
-    if not importer.is_file() or not hactool.is_file():
-        raise InstallError("Este AppImage não contém os utilitários NSP/XCI verificados.")
-    temp = Path(tempfile.mkdtemp(prefix=".import-", dir=root / ".sw-wrapper"))
-    staged = temp / "game"
-    command = [str(importer), "--base", str(base)]
-    if update is not None:
-        command.extend(["--update", str(update)])
-    for dlc_path in dlc_paths:
-        command.extend(["--dlc", str(dlc_path)])
-    command.extend(["--keys", str(keys), "--hactool", str(hactool),
-                    "--dest", str(staged)])
-    log_path = root / ".sw-wrapper/import.log"
+    log_dir = root / ".sw-wrapper"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_path = log_dir / "import.log"
+    temp = None
     emit("stage", "Validando pacotes NSP/XCI e prod.keys...", None)
     try:
         with log_path.open("w", encoding="utf-8", buffering=1) as logfile:
@@ -1101,15 +1065,64 @@ def import_packages(root, paths, emit, cancel):
             _import_log_line(logfile, f"Platform: {platform.system()} {platform.release()} "
                                       f"/ {platform.machine()}")
             _import_log_line(logfile, f"Python: {sys.version.split()[0]}")
-            _import_log_line(logfile, _import_file_info("Base package", base))
-            _import_log_line(logfile, _import_file_info("Update package", update))
-            for index, dlc_path in enumerate(dlc_paths, 1):
-                _import_log_line(logfile, _import_file_info(f"DLC package {index}", dlc_path))
-            _import_log_line(logfile, _import_file_info("prod.keys", keys))
+            _import_log_line(logfile, "Subprocess stdout/stderr are merged and streamed without truncation.")
+
+            base_value = str(paths.get("base") or "").strip()
+            update_value = str(paths.get("update") or "").strip()
+            keys_value = str(paths.get("keys") or "").strip()
+            dlc_values = paths.get(
+                "dlc", (paths.get("dlc1", ""), paths.get("dlc2", "")))
+            if isinstance(dlc_values, (str, Path)):
+                dlc_values = (dlc_values,)
+            dlc_values = [str(value).strip() for value in dlc_values if str(value).strip()]
+
+            _import_log_line(logfile, _import_file_info("Base package", base_value or None))
+            _import_log_line(logfile, _import_file_info("Update package", update_value or None))
+            for index, value in enumerate(dlc_values, 1):
+                _import_log_line(logfile, _import_file_info(f"DLC package {index}", value))
+            _import_log_line(logfile, _import_file_info("prod.keys", keys_value or None))
             _import_log_line(logfile, "prod.keys contents are never read into the log or printed.")
+
+            if not base_value or not keys_value:
+                raise InstallError("Selecione o pacote Base e o arquivo prod.keys.")
+            base = Path(base_value).expanduser().resolve()
+            update = Path(update_value).expanduser().resolve() if update_value else None
+            keys = Path(keys_value).expanduser().resolve()
+            dlc_paths = [Path(value).expanduser().resolve() for value in dlc_values]
+            if (not base.is_file() or not os.access(base, os.R_OK)
+                    or not keys.is_file() or not os.access(keys, os.R_OK)
+                    or (update is not None and
+                        (not update.is_file() or not os.access(update, os.R_OK)))
+                    or any(not path.is_file() or not os.access(path, os.R_OK)
+                           for path in dlc_paths)):
+                raise InstallError(
+                    "Base, Update (quando informado), DLCs e prod.keys devem ser arquivos legíveis.")
+            all_inputs = [base, *([update] if update is not None else []), *dlc_paths]
+            if len(set(all_inputs)) != len(all_inputs):
+                raise InstallError("Base, Update e DLCs devem apontar para arquivos distintos.")
+            if game_files(root).exists() or game_files(root).is_symlink():
+                raise InstallError("A pasta root/ já existe. Não será sobrescrita.")
+
+            bindir = os.environ.get("SAVAGEWIND_WRAPPER_BINDIR")
+            if not bindir:
+                raise InstallError("Os utilitários de importação não estão disponíveis nesta execução.")
+            binroot = Path(bindir)
+            importer, hactool = binroot / "swextract", binroot / "hactool"
+            if not importer.is_file() or not hactool.is_file():
+                raise InstallError("Este AppImage não contém os utilitários NSP/XCI verificados.")
+
+            temp = Path(tempfile.mkdtemp(prefix=".import-", dir=log_dir))
+            staged = temp / "game"
+            command = [str(importer), "--base", str(base)]
+            if update is not None:
+                command.extend(["--update", str(update)])
+            for dlc_path in dlc_paths:
+                command.extend(["--dlc", str(dlc_path)])
+            command.extend(["--keys", str(keys), "--hactool", str(hactool),
+                            "--dest", str(staged)])
+
             _import_log_line(logfile, f"Importer: {importer}")
             _import_log_line(logfile, f"hactool: {hactool}")
-            _import_log_line(logfile, "Subprocess stdout/stderr are merged and streamed without truncation.")
             _import_log_line(logfile, f"COMMAND: {shlex.join(command)}")
             environment = portable_env(root)
             environment["SAVAGEWIND_WRAPPER_VERSION"] = _wrapper_version()
@@ -1165,7 +1178,7 @@ def import_packages(root, paths, emit, cancel):
                     emit("live", snapshot, round(100 * count / total, 1))
                 elif line.startswith((
                         "Checking ", "Package ", "Selected Base:", "Selected Update:",
-                        "No AddOnContent", "Selected DLC", "Display version",
+                        "Ignored ", "No AddOnContent", "Selected DLC", "Display version",
                         "Post-extraction inventory:", "Essential file ",
                         "Extraction summary:", "DLC ", "Game files ready",
                         "Import completed successfully.")):
@@ -1219,8 +1232,8 @@ def import_packages(root, paths, emit, cancel):
             pass
         raise
     finally:
-        shutil.rmtree(temp, ignore_errors=True)
-
+        if temp is not None:
+            shutil.rmtree(temp, ignore_errors=True)
 
 class Pipeline:
     def __init__(self, root, emit, ask, cancel, prs=None, mode="install",
