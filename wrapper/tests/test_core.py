@@ -498,32 +498,32 @@ class ImportDiagnosticsTests(unittest.TestCase):
         importer = bindir / "swextract"
         interpreter = sys.executable
         failure = (
-            "try:\\n    raise RuntimeError('synthetic import failure')\\n"
-            "except Exception:\\n    traceback.print_exc()\\n"
+            "try:\n    raise RuntimeError('synthetic import failure')\n"
+            "except Exception:\n    traceback.print_exc()\n"
         ) if traceback_text else ""
         install = (
-            "dest = Path(sys.argv[sys.argv.index('--dest') + 1])\\n"
-            "if int(" + str(exit_code) + ") == 0:\\n"
-            "    (dest / 'exefs').mkdir(parents=True)\\n"
-            "    (dest / 'romfs' / 'System').mkdir(parents=True)\\n"
-            "    (dest / 'exefs' / 'main').write_bytes(b'NSO0')\\n"
-            "    (dest / 'exefs' / 'main.npdm').write_bytes(b'META')\\n"
-            "    (dest / 'romfs' / 'System' / 'Version.txt').write_text('1.9.0')\\n"
-            "    (dest / 'aoc1' / 'System').mkdir(parents=True)\\n"
-            "    (dest / 'aoc1' / 'System' / 'AocVersion.txt').write_text('3.0')\\n"
-            "    (dest / 'aoc2' / 'System').mkdir(parents=True)\\n"
-            "    (dest / 'aoc2' / 'System' / 'AocVersion.txt').write_text('3.0')\\n"
+            "dest = Path(sys.argv[sys.argv.index('--dest') + 1])\n"
+            "if int(" + str(exit_code) + ") == 0:\n"
+            "    (dest / 'exefs').mkdir(parents=True)\n"
+            "    (dest / 'romfs' / 'System').mkdir(parents=True)\n"
+            "    (dest / 'exefs' / 'main').write_bytes(b'NSO0')\n"
+            "    (dest / 'exefs' / 'main.npdm').write_bytes(b'META')\n"
+            "    (dest / 'romfs' / 'System' / 'Version.txt').write_text('1.9.0')\n"
+            "    (dest / 'aoc1' / 'System').mkdir(parents=True)\n"
+            "    (dest / 'aoc1' / 'System' / 'AocVersion.txt').write_text('3.0')\n"
+            "    (dest / 'aoc2' / 'System').mkdir(parents=True)\n"
+            "    (dest / 'aoc2' / 'System' / 'AocVersion.txt').write_text('3.0')\n"
         )
         source = (
-            f"#!{interpreter}\\n"
-            "import sys, traceback\\n"
-            "from pathlib import Path\\n"
-            "print('Checking Base and optional Update packages...', flush=True)\\n"
-            "print('CNMT TitleID=01007EF00011E000 type=Application version=0', flush=True)\\n"
-            "print('FULL_STDOUT_MARKER: metadata inventory complete', flush=True)\\n"
-            "print('FULL_STDERR_MARKER: diagnostic stream complete', file=sys.stderr, flush=True)\\n"
+            f"#!{interpreter}\n"
+            "import sys, traceback\n"
+            "from pathlib import Path\n"
+            "print('Checking Base and optional Update packages...', flush=True)\n"
+            "print('CNMT TitleID=01007EF00011E000 type=Application version=0', flush=True)\n"
+            "print('FULL_STDOUT_MARKER: metadata inventory complete', flush=True)\n"
+            "print('FULL_STDERR_MARKER: diagnostic stream complete', file=sys.stderr, flush=True)\n"
             + failure + install +
-            "sys.exit(" + str(exit_code) + ")\\n"
+            "sys.exit(" + str(exit_code) + ")\n"
         )
         importer.write_text(source)
         importer.chmod(0o755)
